@@ -1,6 +1,7 @@
 const { OneOnOneConfig } = require('../models');
 const { deleteOrphanedMedia } = require('../utils/mediaCleanup');
 const logger = require('../utils/logger');
+const { resolveWhatsappNumber, resolveOrganizationId, logContactResolution } = require('../utils/contactNumber');
 
 const DEFAULTS = {
   heading: 'One-on-One Hand-Holding Classes',
@@ -109,10 +110,16 @@ const normalizePricing = (p) => ({
 // GET /api/one-on-one/config
 const getOneOnOneConfig = async (req, res) => {
   try {
-    const organizationId = req.user?.organizationId;
-    if (!organizationId) return res.status(400).json({ message: 'User organization not found' });
+    // Never 400 on a missing org — the app treats that as "API down" and falls
+    // back to its own hardcoded WhatsApp number.
+    const organizationId = await resolveOrganizationId(req);
 
-    const config = await OneOnOneConfig.findOne({ organizationId, isActive: true }).lean();
+    const config = organizationId
+      ? await OneOnOneConfig.findOne({ organizationId, isActive: true }).lean()
+      : null;
+
+    const contact = await resolveWhatsappNumber(config?.pricing?.ctaWhatsappNumber, organizationId);
+    logContactResolution('one-on-one', req, contact);
 
     return res.json({
       success: true,
@@ -132,7 +139,13 @@ const getOneOnOneConfig = async (req, res) => {
           : DEFAULT_HIGHLIGHT_BANNER,
         experienceVideos: mapAndSort(config?.experienceVideos, mapExperienceVideo),
         trustBadges: mapAndSort(config?.trustBadges, mapTrustBadge),
-        pricing: config?.pricing ? normalizePricing(config.pricing) : DEFAULT_PRICING,
+        pricing: {
+          ...(config?.pricing ? normalizePricing(config.pricing) : DEFAULT_PRICING),
+          ctaWhatsappNumber: contact.number,
+          // Which config the number came from: feature | social_links | env | none
+          ctaWhatsappSource: contact.source,
+          ctaWhatsappUrl: contact.number ? `https://wa.me/${contact.number}` : '',
+        },
       },
     });
   } catch (err) {

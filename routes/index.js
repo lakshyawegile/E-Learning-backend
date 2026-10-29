@@ -28,7 +28,7 @@ const premiumFeaturesRoutes = require('./premiumFeatures');
 const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
 const { logInstall } = require('../controllers/analyticsController');
-const { getSocialLinks } = require('../controllers/socialLinksController');
+const { getSocialLinks, getContactNumber } = require('../controllers/socialLinksController');
 const { uploadSingleImage, uploadImage, serveMediaImage } = require('../controllers/mediaController');
 const authenticate = require('../middlewares/auth');
 
@@ -47,6 +47,8 @@ router.use('/app-modules', appModuleRoutes);
 router.use('/sheet-sync', sheetSyncRoutes);
 // Public: works with or without a token (uses req.user's org if logged in, else the default org)
 router.get('/config/social-links', authenticate.optional, getSocialLinks);
+// Public safety net: always 200 with a usable number, so the app never needs its own fallback
+router.get('/config/contact', authenticate.optional, getContactNumber);
 // Public: streams the raw image bytes straight from S3, no JSON envelope
 router.get('/media/:folder/:filename', serveMediaImage);
 
@@ -84,8 +86,10 @@ router.use('/config', authenticate, configRoutes);
 router.use('/seminars', authenticate, seminarRoutes);
 router.use('/webinar-schedules', authenticate, webinarScheduleRoutes);
 router.use('/assistant', authenticate, assistantRoutes);
-router.use('/premium-features', authenticate, premiumFeaturesRoutes);
-router.use('/one-on-one', authenticate, oneOnOneRoutes);
+// GET /config is public (marketing content); the PUT inside is still gated by requireOrgAdmin,
+// which 403s when no token populated req.user. Optional auth keeps admin writes working.
+router.use('/premium-features', authenticate.optional, premiumFeaturesRoutes);
+router.use('/one-on-one', authenticate.optional, oneOnOneRoutes);
 router.use('/profile-questions', authenticate, profileQuestionRoutes);
 router.post('/media/upload', authenticate, uploadSingleImage, uploadImage);
 

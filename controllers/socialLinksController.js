@@ -1,4 +1,5 @@
 const { SocialLinksConfig, Organization } = require('../models');
+const { resolveWhatsappNumber, resolveOrganizationId, logContactResolution } = require('../utils/contactNumber');
 const logger = require('../utils/logger');
 
 const emptyResponse = () => ({
@@ -113,5 +114,53 @@ const updateSocialLinks = async (req, res) => {
   }
 };
 
-module.exports = { getSocialLinks, updateSocialLinks };
+
+/**
+ * GET /api/config/contact  (public, no auth)
+ *
+ * The app's safety net. Premium/1-on-1 config sit behind `authenticate`, so an
+ * expired token used to 401 and the app fell back to its own hardcoded number.
+ * This one never requires a token and always answers 200, so the app has no
+ * reason to ever use a baked-in number.
+ *
+ *   { success: true, data: { whatsapp_number, whatsapp_url, support_email, source } }
+ */
+const getContactNumber = async (req, res) => {
+  try {
+    const organizationId = await resolveOrganizationId(req);
+    const resolved = await resolveWhatsappNumber('', organizationId);
+    logContactResolution('config/contact', req, resolved);
+
+    const links = organizationId
+      ? await SocialLinksConfig.findOne({ organizationId, isActive: true }).select('support_email').lean()
+      : null;
+
+    return res.json({
+      success: true,
+      data: {
+        whatsapp_number: resolved.number,
+        whatsapp_url: resolved.number ? `https://wa.me/${resolved.number}` : '',
+        support_email: links?.support_email || '',
+        source: resolved.source,
+      },
+    });
+  } catch (err) {
+    logger.error('getContactNumber error:', err);
+    // Still 200 with whatever the env holds — a 500 here is what pushes the
+    // app back onto its own number, which is the bug we are fixing.
+    const fallback = String(process.env.CONTACT_WHATSAPP_FALLBACK || '').replace(/[^\d]/g, '');
+    return res.json({
+      success: true,
+      data: {
+        whatsapp_number: fallback,
+        whatsapp_url: fallback ? `https://wa.me/${fallback}` : '',
+        support_email: '',
+        source: fallback ? 'env' : 'none',
+      },
+    });
+  }
+};
+
+module.exports = { getSocialLinks, updateSocialLinks, getContactNumber,
+};
 

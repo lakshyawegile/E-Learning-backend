@@ -1,6 +1,7 @@
 const { PremiumFeaturesConfig } = require('../models');
 const { deleteOrphanedMedia } = require('../utils/mediaCleanup');
 const logger = require('../utils/logger');
+const { resolveWhatsappNumber, resolveOrganizationId, logContactResolution } = require('../utils/contactNumber');
 
 const DEFAULTS = {
   heading: 'Go Premium',
@@ -142,10 +143,16 @@ const normalizePricing = (p) => ({
 // GET /api/premium-features/config
 const getPremiumFeaturesConfig = async (req, res) => {
   try {
-    const organizationId = req.user?.organizationId;
-    if (!organizationId) return res.status(400).json({ message: 'User organization not found' });
+    // Used to 400 when the token carried no org, which the app read as "API
+    // down" and answered with its own hardcoded WhatsApp number.
+    const organizationId = await resolveOrganizationId(req);
 
-    const config = await PremiumFeaturesConfig.findOne({ organizationId, isActive: true }).lean();
+    const config = organizationId
+      ? await PremiumFeaturesConfig.findOne({ organizationId, isActive: true }).lean()
+      : null;
+
+    const contact = await resolveWhatsappNumber(config?.ctaWhatsappNumber, organizationId);
+    logContactResolution('premium-features', req, contact);
 
     return res.json({
       success: true,
@@ -153,7 +160,10 @@ const getPremiumFeaturesConfig = async (req, res) => {
         heading: config?.heading || DEFAULTS.heading,
         subheading: config?.subheading ?? DEFAULTS.subheading,
         ctaText: config?.ctaText || DEFAULTS.ctaText,
-        ctaWhatsappNumber: config?.ctaWhatsappNumber ?? DEFAULTS.ctaWhatsappNumber,
+        ctaWhatsappNumber: contact.number,
+        // Which config the number came from: feature | social_links | env | none
+        ctaWhatsappSource: contact.source,
+        ctaWhatsappUrl: contact.number ? `https://wa.me/${contact.number}` : '',
         ctaWhatsappMessage: config?.ctaWhatsappMessage ?? DEFAULTS.ctaWhatsappMessage,
         bannerImageUrl: config?.bannerImageUrl ?? DEFAULTS.bannerImageUrl,
         bannerText: config?.bannerText ?? DEFAULTS.bannerText,
