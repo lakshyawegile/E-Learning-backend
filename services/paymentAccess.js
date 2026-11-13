@@ -1,0 +1,173 @@
+/**
+ * Pricing and entitlement for paid products.
+ *
+ * Two rules drive everything here:
+ *   1. The price is resolved server-side from the database. The app never
+ *      sends an amount — otherwise anyone could pay Rs.1 for a Rs.61,000 course.
+ *   2. Granting access is idempotent. /verify, the reconcile cron and a webhook
+ *      can all confirm the same payment; only the first one may grant.
+ */
+const { Course, Coupon, CourseSubscription, PlatformPremiumAccess } = require('../models');
+const logger = require('../utils/logger');
+
+const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
+const envRupees = (name) => Number(process.env[name] || 0);
+const envDays = (name, fallback) => {
+  const n = Number(process.env[name]);
+  return Number.isFinite(n) && n > 0 ? n : fallback;
+};
+
+const ACCESS_DAYS = {
+  course: () => envDays('PAYMENT_COURSE_ACCESS_DAYS', 365),
+  premium: () => envDays('PAYMENT_PREMIUM_ACCESS_DAYS', 365),
+  one_on_one: () => envDays('PAYMENT_ONE_ON_ONE_ACCESS_DAYS', 365),
+};
+
+/**
+ * Resolves what is being bought and what it costs, in paise.
+ *
+ * Courses carry a real numeric `basePrice`. Premium and one-on-one only have
+ * display strings in their configs ("Free", "Rs.11"), which cannot be charged
+ * against, so their amount comes from env until an admin-side price field
+ * exists. Anything without a usable price is refused rather than guessed.
+ */
+async function resolveProduct({ productType, productId, organizationId }) {
+  if (productType === 'course') {
+    if (!productId) return { ok: false, code: 'PRODUCT_ID_REQUIRED', message: 'productId is required for a course' };
+
+    const course = await Course.findById(productId).select('title basePrice isPublished organizationId').lean();
+    if (!course) return { ok: false, code: 'PRODUCT_NOT_FOUND', message: 'Course not found' };
+    if (!course.isPublished) return { ok: false, code: 'PRODUCT_UNAVAILABLE', message: 'Course is not published' };
+    if (organizationId && String(course.organizationId) !== String(organizationId)) {
+      return { ok: false, code: 'PRODUCT_NOT_FOUND', message: 'Course not found' };
+    }
+
+    const baseAmount = toPaise(course.basePrice);
+    if (baseAmount <= 0) {
+      return { ok: false, code: 'PRICE_NOT_SET', message: 'This course has no price set' };
+    }
+    return { ok: true, baseAmount, title: course.title, productId: course._id };
+  }
+
+  if (productType === 'premium' || productType === 'one_on_one') {
+    const key = productType === 'premium' ? 'PAYMENT_PREMIUM_AMOUNT' : 'PAYMENT_ONE_ON_ONE_AMOUNT';
+    const baseAmount = toPaise(envRupees(key));
+    if (baseAmount <= 0) {
+      return {
+        ok: false,
+        code: 'PRICE_NOT_SET',
+        message: `No price configured for ${productType} — set ${key} in .env (in rupees)`,
+      };
+    }
+    const title = productType === 'premium' ? 'Premium Access' : 'One-on-One Session';
+    return { ok: true, baseAmount, title, productId: null };
+  }
+
+  return { ok: false, code: 'UNKNOWN_PRODUCT_TYPE', message: `Unsupported productType: ${productType}` };
+}
+
+/**
+ * Validates a coupon and returns the discount in paise. Nothing is consumed
+ * here — usedCount only moves when the payment actually succeeds, so an
+ * abandoned checkout does not burn a limited coupon.
+ */
+async function resolveCoupon({ code, baseAmount, productType, productId, userId, organizationId }) {
+  const trimmed = String(code || '').trim().toUpperCase();
+  if (!trimmed) return { ok: true, discountAmount: 0, couponId: null, couponCode: '' };
+
+  const coupon = await Coupon.findOne({ code: trimmed, organizationId, isActive: true });
+  if (!coupon) return { ok: false, code: 'COUPON_INVALID', message: 'Coupon not found or inactive' };
+
+  if (coupon.expiryAt && coupon.expiryAt < new Date()) {
+    return { ok: false, code: 'COUPON_EXPIRED', message: 'This coupon has expired' };
+  }
+  if (coupon.usageLimit > 0 && coupon.usedCount >= coupon.usageLimit) {
+    return { ok: false, code: 'COUPON_EXHAUSTED', message: 'This coupon has already been fully used' };
+  }
+  if (coupon.assignedTo && String(coupon.assignedTo) !== String(userId)) {
+    return { ok: false, code: 'COUPON_NOT_YOURS', message: 'This coupon is not valid for your account' };
+  }
+  if (coupon.courseId && (productType !== 'course' || String(coupon.courseId) !== String(productId))) {
+    return { ok: false, code: 'COUPON_WRONG_PRODUCT', message: 'This coupon does not apply to this item' };
+  }
+
+  const raw = coupon.type === 'PERCENTAGE'
+    ? Math.round((baseAmount * Number(coupon.value || 0)) / 100)
+    : toPaise(coupon.value);
+
+  // Never let a coupon push the payable amount below zero
+  const discountAmount = Math.max(0, Math.min(raw, baseAmount));
+
+  return { ok: true, discountAmount, couponId: coupon._id, couponCode: coupon.code };
+}
+
+/**
+ * Hands out the entitlement for a paid payment. Safe to call repeatedly: the
+ * `accessGranted` flag on the payment row is the guard, so whichever of
+ * verify / reconcile / webhook arrives first wins and the rest are no-ops.
+ *
+ * Mutates and saves `payment`.
+ */
+async function grantAccess(payment) {
+  if (payment.accessGranted) {
+    return { ok: true, alreadyGranted: true, endsAt: payment.accessEndsAt };
+  }
+  if (payment.status !== 'PAID') {
+    return { ok: false, code: 'NOT_PAID', message: 'Cannot grant access for an unpaid payment' };
+  }
+
+  const days = (ACCESS_DAYS[payment.productType] || ACCESS_DAYS.course)();
+  const startsAt = new Date();
+  const endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+
+  let grantRef = null;
+
+  if (payment.productType === 'course') {
+    // subscribedBy is required and normally holds the salesman; for a
+    // self-serve purchase the buyer is also the grantor.
+    const sub = await CourseSubscription.create({
+      userId: payment.userId,
+      courseId: payment.productId,
+      organizationId: payment.organizationId,
+      subscribedBy: payment.userId,
+      startDate: startsAt,
+      endDate: endsAt,
+      status: 'ACTIVE',
+      notes: `Razorpay ${payment.mode} payment ${payment.razorpayPaymentId}`,
+    });
+    grantRef = sub._id;
+  } else {
+    const grant = await PlatformPremiumAccess.create({
+      userId: payment.userId,
+      organizationId: payment.organizationId,
+      startDate: startsAt,
+      endDate: endsAt,
+      status: 'ACTIVE',
+      grantedBy: payment.userId,
+      notes: `Razorpay ${payment.mode} payment ${payment.razorpayPaymentId} (${payment.productType})`,
+    });
+    grantRef = grant._id;
+  }
+
+  payment.accessGranted = true;
+  payment.accessStartsAt = startsAt;
+  payment.accessEndsAt = endsAt;
+  payment.grantRef = grantRef;
+  await payment.save();
+
+  // Only consume the coupon once money has actually arrived
+  if (payment.couponId) {
+    await Coupon.updateOne({ _id: payment.couponId }, { $inc: { usedCount: 1 } }).catch((err) =>
+      logger.error('[payments] coupon usedCount increment failed:', err.message || err)
+    );
+  }
+
+  console.log(
+    `[payments] access granted user=${payment.userId} ${payment.productType} ` +
+    `until=${endsAt.toISOString()} payment=${payment.razorpayPaymentId} mode=${payment.mode}`
+  );
+
+  return { ok: true, alreadyGranted: false, endsAt, grantRef };
+}
+
+module.exports = { resolveProduct, resolveCoupon, grantAccess, toPaise, ACCESS_DAYS };

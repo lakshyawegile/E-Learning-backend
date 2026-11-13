@@ -40,6 +40,8 @@ const AssistantMessage = require('./AssistantMessage');
 const ScheduledWebinarNotification = require('./ScheduledWebinarNotification');
 const ScheduledNotification = require('./ScheduledNotification');
 const PremiumFeaturesConfig = require('./PremiumFeaturesConfig');
+const Payment = require('./Payment');
+const AppMediaItem = require('./AppMediaItem');
 const OneOnOneConfig = require('./OneOnOneConfig');
 const ProfileQuestionConfig = require('./ProfileQuestionConfig');
 const UserProfileAnswers = require('./UserProfileAnswers');
@@ -89,6 +91,8 @@ module.exports = {
   ScheduledWebinarNotification,
   ScheduledNotification,
   PremiumFeaturesConfig,
+  Payment,
+  AppMediaItem,
   OneOnOneConfig,
   ProfileQuestionConfig,
   UserProfileAnswers,

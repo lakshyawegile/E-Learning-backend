@@ -6,6 +6,8 @@ const { startNewsCron } = require('./jobs/newsCron');
 const { startWebinarNotifyCron } = require('./jobs/webinarNotifyCron');
 const { startScheduledNotificationCron } = require('./jobs/scheduledNotificationCron');
 const { startCrmLeadRetryCron } = require('./jobs/crmLeadRetryCron');
+const { startPaymentReconcileCron } = require('./jobs/paymentReconcileCron');
+const razorpayConfig = require('./config/razorpay');
 const http = require('http');
 const { Server } = require('socket.io');
 const { registerChatSocket } = require('./sockets/chatSocket');
@@ -21,6 +23,10 @@ const startServer = async () => {
     startWebinarNotifyCron();
     startScheduledNotificationCron();
     startCrmLeadRetryCron();
+    // Prints the active Razorpay mode on every boot — guessing which mode a
+    // running server is in is exactly how real cards get charged in testing.
+    razorpayConfig.logStartupStatus();
+    startPaymentReconcileCron();
     const server = http.createServer(app);
 
     const io = new Server(server, {

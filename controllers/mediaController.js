@@ -1,4 +1,7 @@
 const crypto = require('crypto');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
 const multer = require('multer');
 const sharp = require('sharp');
 const { PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
@@ -9,6 +12,85 @@ const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const EXT_BY_MIME = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' };
 const FOLDER_RE = /^[a-z0-9-]+$/;
 const FILENAME_RE = /^[0-9a-f-]{36}\.(jpg|png|webp)$/i;
+
+// --- Video upload -----------------------------------------------------------
+// Kept separate from the image path above: video must not go through sharp,
+// and 20 MB in memory per request is worth avoiding, so these land on disk.
+const ALLOWED_VIDEO_MIME = new Set(['video/mp4', 'video/quicktime']);
+const VIDEO_EXT_BY_MIME = { 'video/mp4': 'mp4', 'video/quicktime': 'mov' };
+const MAX_VIDEO_BYTES = Number(process.env.MEDIA_MAX_VIDEO_BYTES) || 20 * 1024 * 1024;
+
+const videoUpload = multer({
+  storage: multer.diskStorage({ destination: os.tmpdir() }),
+  limits: { fileSize: MAX_VIDEO_BYTES, files: 1 },
+  fileFilter: (req, file, cb) => {
+    if (!ALLOWED_VIDEO_MIME.has(file.mimetype)) {
+      return cb(new Error('Unsupported file type. Allowed: mp4, mov.'));
+    }
+    cb(null, true);
+  },
+});
+
+const uploadSingleVideo = (req, res, next) => {
+  videoUpload.single('video')(req, res, (err) => {
+    if (err) {
+      const tooBig = err.code === 'LIMIT_FILE_SIZE';
+      return res.status(400).json({
+        message: tooBig
+          ? `Video is too large. Maximum ${Math.round(MAX_VIDEO_BYTES / (1024 * 1024))} MB.`
+          : err.message || 'Upload failed',
+      });
+    }
+    next();
+  });
+};
+
+const sha256File = (filePath) => new Promise((resolve, reject) => {
+  const hash = crypto.createHash('sha256');
+  const stream = fs.createReadStream(filePath);
+  stream.on('data', (chunk) => hash.update(chunk));
+  stream.on('end', () => resolve(hash.digest('hex')));
+  stream.on('error', reject);
+});
+
+// POST /api/media/upload-video
+const uploadVideo = async (req, res) => {
+  if (!req.file) return res.status(400).json({ message: 'video file is required' });
+
+  const tmpPath = req.file.path;
+  try {
+    const folder = String(req.body.folder || '').trim();
+    if (!FOLDER_RE.test(folder)) {
+      return res.status(400).json({ message: 'folder must match [a-z0-9-]+' });
+    }
+
+    const ext = VIDEO_EXT_BY_MIME[req.file.mimetype];
+    const key = `${folder}/${crypto.randomUUID()}.${ext}`;
+    const checksum = await sha256File(tmpPath);
+
+    // Streamed from disk rather than buffered — the point of diskStorage
+    await getS3Client().send(new PutObjectCommand({
+      Bucket: process.env.S3_BUCKET,
+      Key: key,
+      Body: fs.createReadStream(tmpPath),
+      ContentLength: req.file.size,
+      ContentType: req.file.mimetype,
+    }));
+
+    return res.status(201).json({
+      url: getPublicS3Url(key),
+      checksum,
+      fileSizeBytes: req.file.size,
+      contentType: req.file.mimetype,
+    });
+  } catch (err) {
+    logger.error('uploadVideo error:', err);
+    return res.status(500).json({ message: 'Internal server error' });
+  } finally {
+    // Always clear the temp file, including on the error paths above
+    fs.promises.unlink(tmpPath).catch(() => {});
+  }
+};
 
 const multerUpload = multer({
   storage: multer.memoryStorage(),
@@ -124,4 +206,6 @@ const serveMediaImage = async (req, res) => {
   body.pipe(res);
 };
 
-module.exports = { uploadSingleImage, uploadImage, serveMediaImage, FOLDER_RE, FILENAME_RE };
+module.exports = {
+  uploadSingleVideo,
+  uploadVideo, uploadSingleImage, uploadImage, serveMediaImage, FOLDER_RE, FILENAME_RE };

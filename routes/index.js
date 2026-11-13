@@ -25,11 +25,14 @@ const seminarRoutes = require('./seminars');
 const assistantRoutes = require('./assistant');
 const webinarScheduleRoutes = require('./webinarSchedules');
 const premiumFeaturesRoutes = require('./premiumFeatures');
+const paymentRoutes = require('./payments');
+const appContentRoutes = require('./appContent');
+const { getContentManifest } = require('../controllers/appContentController');
 const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
 const { logInstall } = require('../controllers/analyticsController');
 const { getSocialLinks, getContactNumber } = require('../controllers/socialLinksController');
-const { uploadSingleImage, uploadImage, serveMediaImage } = require('../controllers/mediaController');
+const { uploadSingleImage, uploadImage, uploadSingleVideo, uploadVideo, serveMediaImage } = require('../controllers/mediaController');
 const authenticate = require('../middlewares/auth');
 
 const router = express.Router();
@@ -49,6 +52,8 @@ router.use('/sheet-sync', sheetSyncRoutes);
 router.get('/config/social-links', authenticate.optional, getSocialLinks);
 // Public safety net: always 200 with a usable number, so the app never needs its own fallback
 router.get('/config/contact', authenticate.optional, getContactNumber);
+// Public: the app polls this on every open; answers 304 when nothing changed
+router.get('/app-content/manifest', authenticate.optional, getContentManifest);
 // Public: streams the raw image bytes straight from S3, no JSON envelope
 router.get('/media/:folder/:filename', serveMediaImage);
 
@@ -88,9 +93,15 @@ router.use('/webinar-schedules', authenticate, webinarScheduleRoutes);
 router.use('/assistant', authenticate, assistantRoutes);
 // GET /config is public (marketing content); the PUT inside is still gated by requireOrgAdmin,
 // which 403s when no token populated req.user. Optional auth keeps admin writes working.
+// GET /payments/config is public so the app can ask whether payments are on
+// even with a stale token; every other handler enforces its own 401.
+router.use('/payments', authenticate.optional, paymentRoutes);
+router.use('/app-content', authenticate, appContentRoutes);
 router.use('/premium-features', authenticate.optional, premiumFeaturesRoutes);
 router.use('/one-on-one', authenticate.optional, oneOnOneRoutes);
 router.use('/profile-questions', authenticate, profileQuestionRoutes);
 router.post('/media/upload', authenticate, uploadSingleImage, uploadImage);
+// Video upload: disk-backed and streamed to S3, so a 20 MB file never sits in memory
+router.post('/media/upload-video', authenticate, uploadSingleVideo, uploadVideo);
 
 module.exports = router;
