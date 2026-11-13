@@ -207,7 +207,17 @@ const verifyPayment = async (req, res) => {
     payment.paidAt = new Date();
     await payment.save();
 
-    await grantAccess(payment);
+    // The payment is already recorded as PAID above. If granting fails here the
+    // money is still ours, so this must not turn into a 500 that tells the user
+    // their payment failed — the reconcile cron retries PAID-but-ungranted rows.
+    try {
+      await grantAccess(payment);
+    } catch (grantErr) {
+      logger.error(
+        `[payments] PAID BUT GRANT FAILED order=${orderId} payment=${paymentId} ` +
+        `user=${userId}: ${grantErr.message || grantErr} — reconcile cron will retry`
+      );
+    }
     payLog(`VERIFIED order=${orderId} payment=${paymentId} user=${userId} mode=${payment.mode}`);
 
     return res.json({ success: true, data: serializePayment(payment, 'verified') });
@@ -343,7 +353,11 @@ async function settleFromRazorpay(payment, source) {
     payment.confirmedVia = payment.confirmedVia || 'reconcile';
     payment.paidAt = new Date(((captured.created_at || 0) * 1000) || Date.now());
     await payment.save();
-    await grantAccess(payment);
+    try {
+      await grantAccess(payment);
+    } catch (grantErr) {
+      logger.error(`[payments] ${source}: grant failed for ${payment.razorpayOrderId}: ${grantErr.message || grantErr}`);
+    }
     payLog(`${source}: RECOVERED payment order=${payment.razorpayOrderId} payment=${captured.id}`);
     return { ok: true, status: 'PAID' };
   }

@@ -12,6 +12,7 @@ const cron = require('node-cron');
 const { Payment } = require('../models');
 const rzp = require('../config/razorpay');
 const { settleFromRazorpay } = require('../controllers/paymentController');
+const { grantAccess } = require('../services/paymentAccess');
 const logger = require('../utils/logger');
 
 const CRON_SCHEDULE = process.env.PAYMENT_RECONCILE_CRON_SCHEDULE || '*/2 * * * *';
@@ -42,8 +43,8 @@ async function reconcilePendingPayments() {
     .sort({ createdAt: 1 })
     .limit(BATCH);
 
-  if (!due.length) return { processed: 0 };
-
+  // No early return on an empty `due`: the ungranted sweep below must still run,
+  // and "nothing pending" is the normal case.
   let recovered = 0;
   for (const payment of due) {
     try {
@@ -57,7 +58,39 @@ async function reconcilePendingPayments() {
   if (recovered) {
     console.log(`[paymentReconcile] recovered ${recovered} payment(s) the app never reported`);
   }
-  return { processed: due.length, recovered };
+
+  const regranted = await retryUngrantedPayments();
+  return { processed: due.length, recovered, regranted };
+}
+
+/**
+ * Money taken but entitlement never created.
+ *
+ * grantAccess() can fail after a payment is already marked PAID — a DB blip, a
+ * validation error. Without this sweep such a row would sit there forever: the
+ * user has paid, the app shows nothing, and no other code path revisits it.
+ * grantAccess is idempotent, so retrying is always safe.
+ */
+async function retryUngrantedPayments() {
+  const stuck = await Payment.find({ status: 'PAID', accessGranted: false }).limit(BATCH);
+  if (!stuck.length) return 0;
+
+  let fixed = 0;
+  for (const payment of stuck) {
+    try {
+      const result = await grantAccess(payment);
+      if (result.ok) {
+        fixed += 1;
+        console.log(
+          `[paymentReconcile] GRANTED access that had failed earlier — ` +
+          `user=${payment.userId} order=${payment.razorpayOrderId}`
+        );
+      }
+    } catch (err) {
+      logger.error(`[paymentReconcile] re-grant failed for ${payment.razorpayOrderId}: ${err.message || err}`);
+    }
+  }
+  return fixed;
 }
 
 function startPaymentReconcileCron() {
@@ -88,4 +121,4 @@ function startPaymentReconcileCron() {
   return scheduledJob;
 }
 
-module.exports = { startPaymentReconcileCron, reconcilePendingPayments };
+module.exports = { startPaymentReconcileCron, reconcilePendingPayments, retryUngrantedPayments };
