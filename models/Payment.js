@@ -45,11 +45,15 @@ const paymentSchema = new Schema(
       index: true,
     },
     // How we learned it was paid — useful when debugging a disputed payment
-    confirmedVia: { type: String, enum: ['', 'verify', 'reconcile', 'webhook'], default: '' },
+    confirmedVia: { type: String, enum: ['', 'verify', 'reconcile', 'webhook', 'coupon'], default: '' },
 
     paidAt: { type: Date, default: null },
     failureCode: { type: String, default: '' },
     failureDescription: { type: String, default: '' },
+
+    // Set when a coupon dictates the term (e.g. a 3-month hand-holding code);
+    // 0 falls back to the PAYMENT_*_ACCESS_DAYS env default.
+    accessDurationDays: { type: Number, default: 0, min: 0 },
 
     // Access actually handed out, so a double-confirm cannot double-grant
     accessGranted: { type: Boolean, default: false },

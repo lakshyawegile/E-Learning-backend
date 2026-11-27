@@ -7,7 +7,8 @@
  *   2. Granting access is idempotent. /verify, the reconcile cron and a webhook
  *      can all confirm the same payment; only the first one may grant.
  */
-const { Course, Coupon, CourseSubscription, PlatformPremiumAccess } = require('../models');
+const { Course, Coupon, CourseSubscription, PlatformPremiumAccess, User } = require('../models');
+const { normalizeMobile } = require('../utils/phone');
 const logger = require('../utils/logger');
 
 const toPaise = (rupees) => Math.round(Number(rupees || 0) * 100);
@@ -91,6 +92,20 @@ async function resolveCoupon({ code, baseAmount, productType, productId, userId,
     return { ok: false, code: 'COUPON_WRONG_PRODUCT', message: 'This coupon does not apply to this item' };
   }
 
+  // A members-only coupon must not be usable as a discount on an ordinary
+  // Razorpay checkout, or the member list is bypassed by the paid path.
+  if (coupon.membersOnly) {
+    const me = await User.findById(userId).select('mobile').lean();
+    const mine = normalizeMobile(me?.mobile);
+    const listed = (coupon.allowedMembers || []).some((m) => normalizeMobile(m.mobile) === mine);
+    if (!mine || !listed) {
+      return { ok: false, code: 'COUPON_NOT_YOURS', message: 'This coupon is not valid for your account' };
+    }
+  }
+  if (coupon.appliesTo && coupon.appliesTo !== productType) {
+    return { ok: false, code: 'COUPON_WRONG_PRODUCT', message: 'This coupon does not apply to this item' };
+  }
+
   const raw = coupon.type === 'PERCENTAGE'
     ? Math.round((baseAmount * Number(coupon.value || 0)) / 100)
     : toPaise(coupon.value);
@@ -116,9 +131,23 @@ async function grantAccess(payment) {
     return { ok: false, code: 'NOT_PAID', message: 'Cannot grant access for an unpaid payment' };
   }
 
-  const days = (ACCESS_DAYS[payment.productType] || ACCESS_DAYS.course)();
+  // A coupon can dictate the term (3 / 6 / 12 months); otherwise the env default.
+  const days = Number(payment.accessDurationDays) > 0
+    ? Number(payment.accessDurationDays)
+    : (ACCESS_DAYS[payment.productType] || ACCESS_DAYS.course)();
+
   const startsAt = new Date();
-  const endsAt = new Date(startsAt.getTime() + days * 24 * 60 * 60 * 1000);
+
+  // Extend, never replace. Someone with 2 months left who redeems a 6-month
+  // code must end up with 8 — overwriting would silently destroy access they
+  // already paid for.
+  const existingEnd = await findActiveAccessEnd(payment);
+  const base = existingEnd && existingEnd > startsAt ? existingEnd : startsAt;
+  const endsAt = new Date(base.getTime() + days * 24 * 60 * 60 * 1000);
+
+  const origin = payment.confirmedVia === 'coupon'
+    ? `Coupon ${payment.couponCode}`
+    : `Razorpay ${payment.mode} payment ${payment.razorpayPaymentId}`;
 
   let grantRef = null;
 
@@ -133,7 +162,7 @@ async function grantAccess(payment) {
       startDate: startsAt,
       endDate: endsAt,
       status: 'ACTIVE',
-      notes: `Razorpay ${payment.mode} payment ${payment.razorpayPaymentId}`,
+      notes: origin,
     });
     grantRef = sub._id;
   } else {
@@ -144,7 +173,7 @@ async function grantAccess(payment) {
       endDate: endsAt,
       status: 'ACTIVE',
       grantedBy: payment.userId,
-      notes: `Razorpay ${payment.mode} payment ${payment.razorpayPaymentId} (${payment.productType})`,
+      notes: `${origin} (${payment.productType})`,
     });
     grantRef = grant._id;
   }
@@ -164,10 +193,36 @@ async function grantAccess(payment) {
 
   console.log(
     `[payments] access granted user=${payment.userId} ${payment.productType} ` +
-    `until=${endsAt.toISOString()} payment=${payment.razorpayPaymentId} mode=${payment.mode}`
+    `days=${days} until=${endsAt.toISOString()} via=${payment.confirmedVia || 'verify'} ` +
+    `${existingEnd ? 'EXTENDED ' : ''}origin=${origin}`
   );
 
   return { ok: true, alreadyGranted: false, endsAt, grantRef };
 }
 
-module.exports = { resolveProduct, resolveCoupon, grantAccess, toPaise, ACCESS_DAYS };
+/**
+ * The end date of the access this user already holds for the same product, or
+ * null. Used so a new grant stacks on top instead of truncating it.
+ */
+async function findActiveAccessEnd(payment) {
+  const now = new Date();
+
+  if (payment.productType === 'course') {
+    const sub = await CourseSubscription.findOne({
+      userId: payment.userId,
+      courseId: payment.productId,
+      status: 'ACTIVE',
+      endDate: { $gte: now },
+    }).sort({ endDate: -1 }).select('endDate').lean();
+    return sub?.endDate || null;
+  }
+
+  const grant = await PlatformPremiumAccess.findOne({
+    userId: payment.userId,
+    status: 'ACTIVE',
+    endDate: { $gte: now },
+  }).sort({ endDate: -1 }).select('endDate').lean();
+  return grant?.endDate || null;
+}
+
+module.exports = { resolveProduct, resolveCoupon, grantAccess, findActiveAccessEnd, toPaise, ACCESS_DAYS };

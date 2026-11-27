@@ -31,6 +31,7 @@ const webinarReplayRoutes = require('./webinarReplay');
 const { getContentManifest } = require('../controllers/appContentController');
 const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
+const couponRoutes = require('./coupons');
 const { logInstall } = require('../controllers/analyticsController');
 const { getSocialLinks, getContactNumber } = require('../controllers/socialLinksController');
 const { uploadSingleImage, uploadImage, uploadSingleVideo, uploadVideo, serveMediaImage } = require('../controllers/mediaController');
@@ -103,6 +104,9 @@ router.use('/webinar-replay', webinarReplayRoutes);
 router.use('/premium-features', authenticate.optional, premiumFeaturesRoutes);
 router.use('/one-on-one', authenticate.optional, oneOnOneRoutes);
 router.use('/profile-questions', authenticate, profileQuestionRoutes);
+// Coupons: app routes need a logged-in user (the phone comes from the DB, never the body);
+// every admin route inside is additionally gated by requireOrgAdmin.
+router.use('/coupons', authenticate, couponRoutes);
 router.post('/media/upload', authenticate, uploadSingleImage, uploadImage);
 // Video upload: disk-backed and streamed to S3, so a 20 MB file never sits in memory
 router.post('/media/upload-video', authenticate, uploadSingleVideo, uploadVideo);
