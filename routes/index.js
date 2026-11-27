@@ -27,6 +27,7 @@ const webinarScheduleRoutes = require('./webinarSchedules');
 const premiumFeaturesRoutes = require('./premiumFeatures');
 const paymentRoutes = require('./payments');
 const appContentRoutes = require('./appContent');
+const webinarReplayRoutes = require('./webinarReplay');
 const { getContentManifest } = require('../controllers/appContentController');
 const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
@@ -97,6 +98,8 @@ router.use('/assistant', authenticate, assistantRoutes);
 // even with a stale token; every other handler enforces its own 401.
 router.use('/payments', authenticate.optional, paymentRoutes);
 router.use('/app-content', authenticate, appContentRoutes);
+// Auth is applied per route inside: GET /current is public, posting needs a user, /admin needs an org admin
+router.use('/webinar-replay', webinarReplayRoutes);
 router.use('/premium-features', authenticate.optional, premiumFeaturesRoutes);
 router.use('/one-on-one', authenticate.optional, oneOnOneRoutes);
 router.use('/profile-questions', authenticate, profileQuestionRoutes);

@@ -46,6 +46,8 @@ const OneOnOneConfig = require('./OneOnOneConfig');
 const ProfileQuestionConfig = require('./ProfileQuestionConfig');
 const UserProfileAnswers = require('./UserProfileAnswers');
 const CrmLeadSync = require('./CrmLeadSync');
+const WebinarReplay = require('./WebinarReplay');
+const WebinarReplayComment = require('./WebinarReplayComment');
 
 module.exports = {
   Organization,
@@ -96,5 +98,7 @@ module.exports = {
   OneOnOneConfig,
   ProfileQuestionConfig,
   UserProfileAnswers,
+  WebinarReplay,
+  WebinarReplayComment,
 };
 
