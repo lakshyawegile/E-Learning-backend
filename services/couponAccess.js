@@ -65,6 +65,20 @@ async function evaluateCoupon({ code, userId }) {
     return deny('CODE_EXPIRED', 'This code has expired');
   }
 
+  // Only an ACTIVATION coupon belongs on this route. A discount coupon for
+  // Razorpay checkout carries no term of its own (accessDurationDays is 0), and
+  // without this guard it would sail through every check below, create a
+  // zero-rupee payment and fall back to the default 365-day grant — turning
+  // "10% off" into a free year. Those codes belong in the payment flow, which
+  // applies them as a discount, so say exactly that.
+  if (!(Number(coupon.accessDurationDays) > 0)) {
+    return deny(
+      'NOT_ACTIVATION_CODE',
+      'This is a discount code — apply it on the payment screen instead',
+      { useAtCheckout: true }
+    );
+  }
+
   const idx = memberIndex(coupon, mobile);
   const member = idx >= 0 ? coupon.allowedMembers[idx] : null;
 

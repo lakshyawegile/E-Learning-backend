@@ -136,6 +136,7 @@ on the message text** — messages get reworded, codes do not.
 | `NOT_ELIGIBLE` | 400 | the `message` (it names their number) | **Yes** |
 | `LIMIT_REACHED` | 400 | "This code has reached its limit" | **Yes** |
 | `ALREADY_REDEEMED` | **200** | "Already active till {validUntil}" | No |
+| `NOT_ACTIVATION_CODE` | 400 | nothing — **send it to the payment screen** | No |
 | `TOO_MANY_ATTEMPTS` | 429 | "Too many attempts, try again later" | Yes |
 | `GRANT_FAILED` | 400 | the `message` | Yes |
 | `SERVER_ERROR` | 500 | "Something went wrong. Please try again." | No |
@@ -152,6 +153,11 @@ the code.
 
 **`TOO_MANY_ATTEMPTS`** appears after 8 wrong codes in an hour. Real customers
 never hit it.
+
+**`NOT_ACTIVATION_CODE` means the code is real but is a payment discount**, not a
+free activation. Do not show an error: pass the code straight to the Razorpay
+checkout, where it applies as a discount. The response also carries
+`useAtCheckout: true`.
 
 ### The support button
 
