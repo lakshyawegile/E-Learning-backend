@@ -1,0 +1,84 @@
+# Every push to a deploy branch ships the E-Learning backend to EC2:
+# pull, install, restart only this API in pm2, check /api/health.
+#
+# Repository secrets (Settings > Secrets and variables > Actions):
+#   EC2_HOST     52.35.230.229
+#   EC2_USER     ec2-user
+#   EC2_SSH_KEY  the deploy key (same one as the 1to1 / SIIEA backends)
+#   APP_DIR      absolute path of this repo on the server, e.g. /home/ec2-user/e-learning-backend
+#
+# The pm2 process is found by its folder (APP_DIR), so its pm2 name is not needed here.
+# The port is read from the server's own .env (live is 3006), so the local .env does not matter.
+name: Deploy to EC2
+
+on:
+  push:
+    # The remote only ever has 'main'. The local branch is named
+    # new-main-otp-12march but is configured to push to refs/heads/main, so
+    # GitHub sees these pushes as 'main' and that is what triggers here.
+    # Do NOT push the stale local 'main' branch - it is 83 commits behind.
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-ec2-elearning
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Pull, install, restart on EC2
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          BRANCH: ${{ github.ref_name }}
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          envs: BRANCH
+          # No script_stop: it exits on ANY non-zero line, even a harmless test. set -e below does the job.
+          script: |
+            set -e
+            echo "== deploy on $(hostname) as $(whoami), branch $BRANCH"
+            # Node installed with nvm is not on the PATH of a non-interactive SSH session.
+            if [ -s "$HOME/.nvm/nvm.sh" ]; then . "$HOME/.nvm/nvm.sh"; fi
+            echo "node $(node -v 2>/dev/null || echo MISSING), pm2 $(pm2 -v 2>/dev/null || echo MISSING)"
+            # APP_DIR without stray spaces or line breaks (easy to paste into a secret by mistake).
+            APP_DIR=$(printf '%s' "${{ secrets.APP_DIR }}" | tr -d '\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; s#/*$##')
+            if [ -z "$APP_DIR" ] || [ ! -d "$APP_DIR/.git" ]; then echo "APP_DIR is not a git folder on this server. Set the APP_DIR secret."; exit 1; fi
+            cd "$APP_DIR"
+            echo "== in $(pwd)"
+            # The pm2 process that runs from this folder (exactly one, or stop).
+            PM2_NAME=$(pm2 jlist | node -e '
+              let s=""; process.stdin.on("data",d=>s+=d).on("end",()=>{
+                const dir=process.argv[1];
+                const hits=JSON.parse(s).filter(p=>(p.pm2_env.pm_cwd||"").replace(/\/+$/,"")===dir);
+                const names=[...new Set(hits.map(p=>p.name))];
+                if (names.length!==1) { console.error("pm2 processes in "+dir+": "+(names.join(", ")||"none")); process.exit(1); }
+                process.stdout.write(names[0]);
+              })' "$APP_DIR")
+            echo "== pm2 process: $PM2_NAME"
+            # Never switch production onto a different branch by accident: the
+            # repo has several stale local branches that must never reach the server.
+            CURRENT=$(git rev-parse --abbrev-ref HEAD)
+            if [ "$CURRENT" != "$BRANCH" ]; then
+              echo "Server is on '$CURRENT' but the push was '$BRANCH'. Not switching branches."
+              echo "Deploy the branch the server runs, or check it out on the server once by hand."
+              exit 1
+            fi
+            git fetch origin "$BRANCH"
+            # Stops (instead of overwriting) if files were changed by hand on the server.
+            git pull --ff-only origin "$BRANCH"
+            # No devDependencies in this repo, but --omit=dev keeps it that way if any are added.
+            npm ci --omit=dev
+            # Only this API. Never "pm2 restart all": the server is shared.
+            pm2 restart "$PM2_NAME" --update-env
+            PORT=$(grep -E '^PORT=' .env | tail -1 | cut -d= -f2 | tr -d '"\r ')
+            PORT=${PORT:-3006}
+            for i in 1 2 3 4 5 6 7 8 9 10; do
+              if curl -fsS "http://localhost:$PORT/api/health"; then echo; echo "Deploy OK"; exit 0; fi
+              sleep 3
+            done
+            echo "API did not answer on /api/health after restart"; pm2 logs "$PM2_NAME" --lines 40 --nostream; exit 1
