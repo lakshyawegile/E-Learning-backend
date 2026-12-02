@@ -135,6 +135,9 @@ const previewCoupon = async (req, res) => {
         code: result.code,
         message: result.message,
         validUntil: result.validUntil || null,
+        // Lets a later app version tell a real discount code apart from a typo;
+        // both report INVALID_CODE so today's app keeps sending each to checkout.
+        ...(result.useAtCheckout ? { useAtCheckout: true } : {}),
         ...(result.needsSupport ? { supportNumber: await supportNumber(req) } : {}),
       });
     }
@@ -178,6 +181,9 @@ const applyCoupon = async (req, res) => {
         code: result.code,
         message: result.message,
         validUntil: result.validUntil || null,
+        // Lets a later app version tell a real discount code apart from a typo;
+        // both report INVALID_CODE so today's app keeps sending each to checkout.
+        ...(result.useAtCheckout ? { useAtCheckout: true } : {}),
         ...(result.needsSupport ? { supportNumber: await supportNumber(req) } : {}),
       });
     }
