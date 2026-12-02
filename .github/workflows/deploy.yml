@@ -29,6 +29,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Runs first so a malformed secret fails in 2 seconds with a clear message,
+      # instead of as "dial tcp: lookup *** ... server misbehaving" inside the SSH
+      # action. Prints only a verdict and a byte count - the IP stays masked.
+      - name: Check EC2_HOST shape
+        env:
+          H: ${{ secrets.EC2_HOST }}
+        run: |
+          if printf '%s' "$H" | grep -qE '^[0-9]+(\.[0-9]+){3}$'; then
+            echo "EC2_HOST is a clean IPv4 - good"
+          else
+            echo "EC2_HOST is malformed: it is being resolved as a hostname, not dialled as an IP."
+            echo "bytes=$(printf '%s' "$H" | wc -c | tr -d ' ')  (a clean 52.35.230.229 is 13)"
+            echo "14 = a stray newline or space. Longer = a scheme, a user@ prefix, or a :port."
+            echo "Re-enter the secret as exactly 52.35.230.229 - no http://, no ec2-user@, no :22."
+            exit 1
+          fi
+
       - name: Pull, install, restart on EC2
         uses: appleboy/ssh-action@v1.2.0
         env:
