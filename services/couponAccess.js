@@ -72,8 +72,15 @@ async function evaluateCoupon({ code, userId }) {
   // "10% off" into a free year. Those codes belong in the payment flow, which
   // applies them as a discount, so say exactly that.
   if (!(Number(coupon.accessDurationDays) > 0)) {
+    // Reported as INVALID_CODE rather than a code of its own, because the app
+    // already routes INVALID_CODE to the payment screen, which is exactly where
+    // a discount code needs to go. A new code would read as a hard failure to
+    // the shipped app and stop the user from paying at all.
+    //
+    // useAtCheckout rides along for a future app version that wants to tell a
+    // real discount code apart from a typo. Nothing depends on it today.
     return deny(
-      'NOT_ACTIVATION_CODE',
+      'INVALID_CODE',
       'This is a discount code — apply it on the payment screen instead',
       { useAtCheckout: true }
     );

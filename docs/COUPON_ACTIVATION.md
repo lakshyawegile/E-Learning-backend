@@ -132,11 +132,11 @@ on the message text** — messages get reworded, codes do not.
 | `code` | HTTP | Show | Route to support? |
 | --- | --- | --- | --- |
 | `INVALID_CODE` | 400 | "Invalid code — please check the spelling" | **No** |
+| `INVALID_CODE` + `useAtCheckout: true` | 400 | nothing — **send the code to the payment screen** | No |
 | `CODE_EXPIRED` | 400 | "This code has expired" | No |
 | `NOT_ELIGIBLE` | 400 | the `message` (it names their number) | **Yes** |
 | `LIMIT_REACHED` | 400 | "This code has reached its limit" | **Yes** |
 | `ALREADY_REDEEMED` | **200** | "Already active till {validUntil}" | No |
-| `NOT_ACTIVATION_CODE` | 400 | nothing — **send it to the payment screen** | No |
 | `TOO_MANY_ATTEMPTS` | 429 | "Too many attempts, try again later" | Yes |
 | `GRANT_FAILED` | 400 | the `message` | Yes |
 | `SERVER_ERROR` | 500 | "Something went wrong. Please try again." | No |
@@ -154,10 +154,12 @@ the code.
 **`TOO_MANY_ATTEMPTS`** appears after 8 wrong codes in an hour. Real customers
 never hit it.
 
-**`NOT_ACTIVATION_CODE` means the code is real but is a payment discount**, not a
-free activation. Do not show an error: pass the code straight to the Razorpay
-checkout, where it applies as a discount. The response also carries
-`useAtCheckout: true`.
+**A payment-discount code also returns `INVALID_CODE`**, deliberately, so the
+existing app keeps forwarding it to the payment screen — which is where such a
+code belongs. It is distinguishable by `useAtCheckout: true` in the response if
+a future version wants to tell a real discount code apart from a typo, but
+nothing needs to read that today. Treating both the same is correct: a typo sent
+to checkout is simply rejected there.
 
 ### The support button
 
