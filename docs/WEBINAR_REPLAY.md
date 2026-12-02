@@ -62,7 +62,10 @@ is closed, or the server had an error (it fails soft so the home screen never br
       "badgeText": "We are live",
       "recordedAt": "2026-11-12T13:30:00.000Z",
       "video": {
+        "source": "upload",
         "url": "https://s3.us-west-2.amazonaws.com/siiea-s3-bucket/app-webinar/uuid.mp4",
+        "youtubeId": null,
+        "embedUrl": null,
         "thumbnailUrl": "",
         "checksum": "ea88…",
         "fileSizeBytes": 18234411,
@@ -89,7 +92,44 @@ is closed, or the server had an error (it fails soft so the home screen never br
 - `cta` is `null` when no call-to-action is configured.
 - `video.checksum` works the same way as the App Content manifest: cache the
   file locally and re-download only when the checksum changes
-  (see `APP_CONTENT_MEDIA.md`).
+  (see `APP_CONTENT_MEDIA.md`). It is empty for YouTube.
+
+### video.source — branch on this before building the player
+
+A replay is either a file we host or a YouTube video. **`video.source` is
+always present**, including on replays created before YouTube was supported,
+where it reads `upload`.
+
+| | `"upload"` | `"youtube"` |
+|---|---|---|
+| `url` | direct `.mp4` on S3 | canonical `https://www.youtube.com/watch?v=ID` |
+| `youtubeId` | `null` | the 11-char id, e.g. `dQw4w9WgXcQ` |
+| `embedUrl` | `null` | ready-made `/embed/` URL |
+| `checksum`, `fileSizeBytes` | set | `""` / `null` |
+| Player | `video_player` / ExoPlayer | `youtube_player_flutter`, or a WebView on `embedUrl` |
+| Caching | cache by checksum | **do not cache** — streaming is YouTube's job |
+
+```dart
+if (replay.video.source == 'youtube') {
+  // youtubeId is already parsed; never parse the URL yourself
+  controller = YoutubePlayerController(initialVideoId: replay.video.youtubeId!);
+} else {
+  controller = VideoPlayerController.networkUrl(Uri.parse(replay.video.url));
+}
+```
+
+Two things that bite on the YouTube path:
+
+- **`durationSeconds` is typed in by an admin**, not measured. It can be wrong
+  or null. Treat it as a hint: use the player's own reported duration for
+  anything that must be exact, and keep `startAtSecond` clamped to what the
+  player actually reports.
+- **`synced` mode drifts.** The server computes `startAtSecond` assuming
+  playback begins immediately, but a YouTube embed buffers for a second or two
+  first. Seek once on ready rather than trusting the initial position.
+
+- `video.thumbnailUrl` is never empty for YouTube: if the admin did not upload
+  one, the server fills in `https://i.ytimg.com/vi/<id>/hqdefault.jpg`.
 
 ## A2. The badge
 
@@ -255,9 +295,10 @@ DELETE /webinar-replay/admin/:id         delete, including all its comments
 | Field | Type | Notes |
 |---|---|---|
 | `title` | string | **required** |
-| `videoUrl` | string | **required**, from B1 |
-| `checksum`, `fileSizeBytes` | | from B1 |
-| `durationSeconds` | number | from the browser (B1) |
+| `videoSource` | `upload` \| `youtube` | defaults to `upload` when omitted |
+| `videoUrl` | string | **required**. From B1 for `upload`; any YouTube address for `youtube` — watch, `youtu.be`, Shorts, `/embed/`, `/live/`, or a bare id. Stored canonicalised, so what you read back will not match what you sent. |
+| `checksum`, `fileSizeBytes` | | from B1. Ignored and cleared for `youtube`. |
+| `durationSeconds` | number | from the browser (B1) for `upload`; **typed in by hand** for `youtube`, and required there if `playbackMode` is `synced` |
 | `thumbnailUrl` | string | optional, upload via `/media/upload` |
 | `description` | string | |
 | `badgeText` | string | text after the LIVE pill, e.g. "We are live" |

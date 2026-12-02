@@ -20,7 +20,15 @@ const webinarReplaySchema = new Schema(
     // honestly ("From the live session on 12 Nov").
     recordedAt: { type: Date, default: null },
 
+    //   upload   videoUrl is a file we host (S3); checksum/fileSizeBytes apply
+    //   youtube  videoUrl is a canonical watch URL and youtubeVideoId is set
+    // Defaults to 'upload' so replays created before YouTube support keep
+    // behaving exactly as they did.
+    videoSource: { type: String, enum: ['upload', 'youtube'], default: 'upload' },
     videoUrl: { type: String, required: true, trim: true },
+    // The 11-character id, parsed from whatever link the admin pasted. Empty
+    // for uploads. Stored so the app never has to parse a URL itself.
+    youtubeVideoId: { type: String, default: '', trim: true },
     thumbnailUrl: { type: String, default: '', trim: true },
     checksum: { type: String, default: '', trim: true },
     fileSizeBytes: { type: Number, default: null },

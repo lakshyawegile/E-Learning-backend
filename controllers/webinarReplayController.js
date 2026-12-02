@@ -1,6 +1,7 @@
 const { isValidObjectId } = require('mongoose');
 const { WebinarReplay, WebinarReplayComment, User } = require('../models');
 const { resolveOrganizationId } = require('../utils/contactNumber');
+const { parseYouTubeId, canonicalWatchUrl, embedUrl, thumbnailUrl: ytThumbnail } = require('../utils/youtube');
 const logger = require('../utils/logger');
 
 const fail = (res, status, code, message, extra = {}) =>
@@ -53,8 +54,19 @@ const serializeReplay = (r) => ({
   badgeText: r.badgeText || 'We are live',
   recordedAt: r.recordedAt || null,
   video: {
+    // 'upload' | 'youtube'. The app picks its player off this, so it is sent
+    // even for old replays, where the model default fills it in.
+    source: r.videoSource || 'upload',
     url: r.videoUrl,
-    thumbnailUrl: r.thumbnailUrl || '',
+    // Non-null only for YouTube. An app with a native YouTube player wants the
+    // id; one that falls back to a WebView wants embedUrl.
+    youtubeId: r.youtubeVideoId || null,
+    embedUrl: r.youtubeVideoId ? embedUrl(r.youtubeVideoId) : null,
+    // YouTube always has a usable still, so an admin who skips the thumbnail
+    // field still gets a badge image instead of a blank rectangle.
+    thumbnailUrl: r.thumbnailUrl || (r.youtubeVideoId ? ytThumbnail(r.youtubeVideoId) : ''),
+    // Meaningless for a video we do not host; sent as empty/null, not omitted,
+    // so the response shape never changes between the two sources.
     checksum: r.checksum || '',
     fileSizeBytes: r.fileSizeBytes ?? null,
     durationSeconds: r.durationSeconds ?? null,
@@ -127,6 +139,11 @@ const applyReplayFields = (target, body) => {
     target.ctaAtSecond = n;
   }
 
+  if (body.videoSource !== undefined) {
+    if (!['upload', 'youtube'].includes(body.videoSource)) return "videoSource must be 'upload' or 'youtube'";
+    target.videoSource = body.videoSource;
+  }
+
   if (body.playbackMode !== undefined) {
     if (!['loop', 'synced'].includes(body.playbackMode)) return "playbackMode must be 'loop' or 'synced'";
     target.playbackMode = body.playbackMode;
@@ -137,7 +154,26 @@ const applyReplayFields = (target, body) => {
 
   // Cross-field checks run on the merged result
   if (!target.title) return 'title is required';
-  if (!target.videoUrl) return 'videoUrl is required';
+
+  // Old documents predate videoSource, so never trust it to be populated.
+  const source = target.videoSource || 'upload';
+  if (!target.videoUrl) {
+    return source === 'youtube' ? 'a YouTube link is required' : 'videoUrl is required';
+  }
+  if (source === 'youtube') {
+    const youtubeId = parseYouTubeId(target.videoUrl);
+    if (!youtubeId) return 'videoUrl is not a YouTube link we recognise';
+    target.youtubeVideoId = youtubeId;
+    // Rewritten to one shape so the same video pasted as youtu.be and as a
+    // watch URL does not look like two different videos.
+    target.videoUrl = canonicalWatchUrl(youtubeId);
+    // These describe a file we host. Cleared rather than left stale, which
+    // matters when an admin switches an existing replay over to YouTube.
+    target.checksum = '';
+    target.fileSizeBytes = null;
+  } else {
+    target.youtubeVideoId = '';
+  }
   if (target.playbackMode === 'synced' && !target.durationSeconds) {
     return 'durationSeconds is required for synced playback';
   }
