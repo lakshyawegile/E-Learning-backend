@@ -48,6 +48,7 @@ const UserProfileAnswers = require('./UserProfileAnswers');
 const CrmLeadSync = require('./CrmLeadSync');
 const WebinarReplay = require('./WebinarReplay');
 const WebinarReplayComment = require('./WebinarReplayComment');
+const OtpLog = require('./OtpLog');
 
 module.exports = {
   Organization,
@@ -100,5 +101,6 @@ module.exports = {
   UserProfileAnswers,
   WebinarReplay,
   WebinarReplayComment,
+  OtpLog,
 };
 
