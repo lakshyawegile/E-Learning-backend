@@ -49,6 +49,8 @@ const CrmLeadSync = require('./CrmLeadSync');
 const WebinarReplay = require('./WebinarReplay');
 const WebinarReplayComment = require('./WebinarReplayComment');
 const OtpLog = require('./OtpLog');
+const PopupBanner = require('./PopupBanner');
+const PopupBannerView = require('./PopupBannerView');
 
 module.exports = {
   Organization,
@@ -102,5 +104,7 @@ module.exports = {
   WebinarReplay,
   WebinarReplayComment,
   OtpLog,
+  PopupBanner,
+  PopupBannerView,
 };
 

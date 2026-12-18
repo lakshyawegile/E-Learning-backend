@@ -32,6 +32,7 @@ const { getContentManifest } = require('../controllers/appContentController');
 const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
 const couponRoutes = require('./coupons');
+const appOpenRoutes = require('./appOpen');
 const { logInstall } = require('../controllers/analyticsController');
 const { getSocialLinks, getContactNumber } = require('../controllers/socialLinksController');
 const { uploadSingleImage, uploadImage, uploadSingleVideo, uploadVideo, serveMediaImage } = require('../controllers/mediaController');
@@ -107,6 +108,8 @@ router.use('/profile-questions', authenticate, profileQuestionRoutes);
 // Coupons: app routes need a logged-in user (the phone comes from the DB, never the body);
 // every admin route inside is additionally gated by requireOrgAdmin.
 router.use('/coupons', authenticate, couponRoutes);
+// Auth is per route inside: the app read is optional-auth, admin is strict.
+router.use('/app-open', appOpenRoutes);
 router.post('/media/upload', authenticate, uploadSingleImage, uploadImage);
 // Video upload: disk-backed and streamed to S3, so a 20 MB file never sits in memory
 router.post('/media/upload-video', authenticate, uploadSingleVideo, uploadVideo);
