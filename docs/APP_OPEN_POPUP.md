@@ -73,6 +73,21 @@ Optional but recommended: without it a `once_per_day` popup returns tomorrow,
 which is usually right. With it, "closed" means gone for good — closer to what
 a person means when they tap ✕. Fire it and forget; ignore failures.
 
+### The one id that is not an id
+
+While an organization has not created any popup of its own, the server falls
+back to the popup it had before this feature existed, so the app shows what it
+shows today rather than nothing. That one comes back as:
+
+```json
+{ "id": "legacy", "frequency": "every_open", "isLegacy": true, … }
+```
+
+There is no document behind it, so dismissing it returns `400 INVALID_ID`.
+Nothing to handle — you already ignore dismiss failures — but do not log it as
+an error. It is always `every_open`, because there is nowhere to record that it
+was seen. It disappears the moment an admin creates a real banner.
+
 ## Checklist
 
 - [ ] `GET /api/app-open` once at launch, at the point you can show a popup

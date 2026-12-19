@@ -1,4 +1,4 @@
-const { CtoBanner, Course, Enrollment, Progress, FreeVideo, ShortVideo, DashboardConfig, PopupBanner } = require('../models');
+const { CtoBanner, Course, Enrollment, Progress, FreeVideo, ShortVideo, DashboardConfig } = require('../models');
 const { defaultSections, defaultAddons } = require('./dashboardConfigController');
 const { pickPopupForUser } = require('../services/popupBanner');
 const logger = require('../utils/logger');
@@ -401,6 +401,8 @@ const getDashboard = async (req, res) => {
     // org that never migrated still shows what it shows today.
     let popupBanner = null;
     try {
+      // pickPopupForUser already falls back to this org's addons.popup when it
+      // has no banner of its own, so both endpoints agree on what is showing.
       const picked = await pickPopupForUser(organizationId, req.user?.userId || null);
       if (picked) {
         popupBanner = {
@@ -409,8 +411,6 @@ const getDashboard = async (req, res) => {
           imageUrl: picked.imageUrl,
           link: picked.button?.link || '',
         };
-      } else if (!(await PopupBanner.exists({ organizationId }))) {
-        popupBanner = addonsFromConfig.popup || null;
       }
     } catch (err) {
       // A popup must never take the whole dashboard down.

@@ -1,4 +1,4 @@
-const { PopupBanner, PopupBannerView, PlatformPremiumAccess, CourseSubscription } = require('../models');
+const { PopupBanner, PopupBannerView, PlatformPremiumAccess, CourseSubscription, DashboardConfig } = require('../models');
 const logger = require('../utils/logger');
 
 /**
@@ -50,6 +50,39 @@ const serializePopup = (p) => ({
   updatedAt: p.updatedAt,
 });
 
+
+/**
+ * The popup this org had before Popup Banners existed, read out of
+ * DashboardConfig.addons.popup and shaped like a real one.
+ *
+ * Used only while the org has no PopupBanner of its own, so /api/app-open
+ * returns what the app shows today instead of nothing. The first banner an
+ * admin creates takes over permanently.
+ *
+ * id is the string 'legacy', not an ObjectId: there is no document to point
+ * at. The dismiss route rejects it with INVALID_ID, which is why this is
+ * always every_open - there is nothing to record a view or a dismissal
+ * against, so it must not pretend to be once-per-day.
+ */
+const legacyPopup = async (organizationId) => {
+  const config = await DashboardConfig.findOne({ organizationId }).select('addons').lean();
+  const p = config?.addons?.popup;
+  if (!p || typeof p !== 'object') return null;
+  // An all-empty object is not a popup worth showing.
+  if (!p.title && !p.description && !p.imageUrl) return null;
+  return {
+    id: 'legacy',
+    title: p.title || '',
+    description: p.description || '',
+    imageUrl: p.imageUrl || '',
+    button: p.link ? { label: p.buttonLabel || 'Learn more', link: p.link } : null,
+    frequency: 'every_open',
+    // Lets the app and the admin UI tell this apart from a managed banner.
+    isLegacy: true,
+    updatedAt: null,
+  };
+};
+
 /**
  * @param {string} organizationId
  * @param {string|null} userId
@@ -68,7 +101,13 @@ const pickPopupForUser = async (organizationId, userId) => {
     .sort({ priority: -1, createdAt: -1 })
     .lean();
 
-  if (!candidates.length) return null;
+  // Nothing scheduled. If this org has never created a banner at all, fall
+  // back to its pre-existing addons.popup rather than handing back nothing.
+  // Checked only on the empty path, so the normal case stays at one query.
+  if (!candidates.length) {
+    if (await PopupBanner.exists({ organizationId })) return null;
+    return legacyPopup(organizationId);
+  }
 
   // Only pay for the premium lookup when a popup actually targets by it.
   let premium = null;
@@ -111,4 +150,4 @@ const pickPopupForUser = async (organizationId, userId) => {
   return serializePopup(chosen);
 };
 
-module.exports = { pickPopupForUser, serializePopup, frequencyAllows, hasActivePremium };
+module.exports = { pickPopupForUser, serializePopup, frequencyAllows, hasActivePremium, legacyPopup };
