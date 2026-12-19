@@ -1,5 +1,6 @@
-const { CtoBanner, Course, Enrollment, Progress, FreeVideo, ShortVideo, DashboardConfig } = require('../models');
+const { CtoBanner, Course, Enrollment, Progress, FreeVideo, ShortVideo, DashboardConfig, PopupBanner } = require('../models');
 const { defaultSections, defaultAddons } = require('./dashboardConfigController');
+const { pickPopupForUser } = require('../services/popupBanner');
 const logger = require('../utils/logger');
 
 const requireOrg = (req, res) => {
@@ -387,12 +388,35 @@ const getDashboard = async (req, res) => {
     // Ensure unique order: 1, 2, 3, ...
     sections = sections.map((s, i) => ({ ...s, order: i + 1 }));
 
-    const popupBanner = addonsFromConfig.popup || {
-      title: 'Welcome to the dashboard',
-      description: 'This is a popup banner',
-      imageUrl: 'https://i.ytimg.com/vi/qOFIvVZBw38/hqdefault.jpg?sqp=-oaymwEnCNACELwBSFryq4qpAxkIARUAAIhCGAHYAQHiAQoIGBACGAY4AUAB&rs=AOn4CLA5tZjoPOcNq7-QiPkqWqNFfEf3BA',
-      link: 'https://www.google.com',
-    };
+    // The popup is now owned by the PopupBanner collection, managed in
+    // Settings > Popup Banner and served properly at GET /api/app-open. This
+    // key stays only so app builds that still read addons.popup keep working,
+    // flattened back to the old {title, description, imageUrl, link} shape.
+    // Drop it once every client has moved to /api/app-open.
+    //
+    // Note this honours isActive, the schedule, audience and frequency, so an
+    // admin who picks "once per day" gets that on the old app too. It also
+    // means this call records the view, since the server has handed the popup
+    // out. A legacy addons.popup is used only while no banner exists, so an
+    // org that never migrated still shows what it shows today.
+    let popupBanner = null;
+    try {
+      const picked = await pickPopupForUser(organizationId, req.user?.userId || null);
+      if (picked) {
+        popupBanner = {
+          title: picked.title,
+          description: picked.description,
+          imageUrl: picked.imageUrl,
+          link: picked.button?.link || '',
+        };
+      } else if (!(await PopupBanner.exists({ organizationId }))) {
+        popupBanner = addonsFromConfig.popup || null;
+      }
+    } catch (err) {
+      // A popup must never take the whole dashboard down.
+      logger.error('dashboard popup lookup failed', { message: err.message });
+      popupBanner = addonsFromConfig.popup || null;
+    }
 
     return res.json({
       addons: {
