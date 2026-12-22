@@ -7,7 +7,8 @@
  *   2. Granting access is idempotent. /verify, the reconcile cron and a webhook
  *      can all confirm the same payment; only the first one may grant.
  */
-const { Course, Coupon, CourseSubscription, PlatformPremiumAccess, User } = require('../models');
+const { Course, Coupon, CourseSubscription, PlatformPremiumAccess, PremiumFeaturesConfig, User } = require('../models');
+const { planId: idOfPlan, durationLabel } = require('./premiumPlans');
 const { normalizeMobile } = require('../utils/phone');
 const logger = require('../utils/logger');
 
@@ -27,12 +28,28 @@ const ACCESS_DAYS = {
 /**
  * Resolves what is being bought and what it costs, in paise.
  *
- * Courses carry a real numeric `basePrice`. Premium and one-on-one only have
- * display strings in their configs ("Free", "Rs.11"), which cannot be charged
- * against, so their amount comes from env until an admin-side price field
- * exists. Anything without a usable price is refused rather than guessed.
+ * Courses carry a real numeric `basePrice`, and premium plans a price and a
+ * duration set in the dashboard. A premium order without a planId (app versions
+ * from before plans) and one-on-one still take their amount from env. Anything
+ * without a usable price is refused rather than guessed.
  */
-async function resolveProduct({ productType, productId, organizationId }) {
+async function resolveProduct({ productType, productId, planId, organizationId }) {
+  if (productType === 'premium' && planId) {
+    const config = organizationId
+      ? await PremiumFeaturesConfig.findOne({ organizationId, isActive: true }).select('plans').lean()
+      : null;
+    const plan = (config?.plans || []).find((p) => p.isActive !== false && idOfPlan(p.durationDays) === planId);
+    if (!plan) return { ok: false, code: 'PLAN_NOT_FOUND', message: 'This plan is no longer available' };
+
+    return {
+      ok: true,
+      baseAmount: toPaise(plan.price),
+      title: `Premium Access - ${durationLabel(plan.durationDays)}`,
+      productId: null,
+      accessDurationDays: plan.durationDays,
+    };
+  }
+
   if (productType === 'course') {
     if (!productId) return { ok: false, code: 'PRODUCT_ID_REQUIRED', message: 'productId is required for a course' };
 

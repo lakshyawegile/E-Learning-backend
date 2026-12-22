@@ -51,7 +51,7 @@ const paymentSchema = new Schema(
     failureCode: { type: String, default: '' },
     failureDescription: { type: String, default: '' },
 
-    // Set when a coupon dictates the term (e.g. a 3-month hand-holding code);
+    // Set when a plan or coupon dictates the term (e.g. 3 months);
     // 0 falls back to the PAYMENT_*_ACCESS_DAYS env default.
     accessDurationDays: { type: Number, default: 0, min: 0 },
 

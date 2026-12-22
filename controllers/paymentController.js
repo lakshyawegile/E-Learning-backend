@@ -38,7 +38,10 @@ const getPaymentConfig = async (req, res) => {
 
 /**
  * POST /api/payments/order
- * Body: { productType, productId?, couponCode? }
+ * Body: { productType, productId?, planId?, couponCode? }
+ *
+ * planId picks a premium plan ("90d"); its price and duration come from the
+ * dashboard.
  *
  * The amount is resolved here from the database. Anything the client sends as a
  * price is ignored.
@@ -51,9 +54,9 @@ const createPaymentOrder = async (req, res) => {
     if (!userId) return fail(res, 401, 'NO_TOKEN', 'Login required');
 
     const organizationId = await resolveOrganizationId(req);
-    const { productType, productId = null, couponCode = '' } = req.body || {};
+    const { productType, productId = null, planId = '', couponCode = '' } = req.body || {};
 
-    const product = await resolveProduct({ productType, productId, organizationId });
+    const product = await resolveProduct({ productType, productId, planId, organizationId });
     if (!product.ok) return fail(res, 400, product.code, product.message);
 
     const coupon = await resolveCoupon({
@@ -86,6 +89,8 @@ const createPaymentOrder = async (req, res) => {
       mode: rzp.mode,
       couponCode: coupon.couponCode,
       couponId: coupon.couponId,
+      // Fixed now, so a later dashboard edit cannot change what was bought
+      accessDurationDays: product.accessDurationDays || 0,
       status: 'CREATED',
     });
 
@@ -123,6 +128,7 @@ const createPaymentOrder = async (req, res) => {
         keyId: rzp.keyId,
         receipt,
         productTitle: product.title,
+        accessDurationDays: product.accessDurationDays || 0,
         baseAmount: product.baseAmount,
         discountAmount: coupon.discountAmount,
         couponCode: coupon.couponCode,

@@ -1,6 +1,7 @@
 const { PremiumFeaturesConfig } = require('../models');
 const { deleteOrphanedMedia } = require('../utils/mediaCleanup');
 const logger = require('../utils/logger');
+const { parsePlans, serializePlans } = require('../services/premiumPlans');
 const { resolveWhatsappNumber, resolveOrganizationId, logContactResolution } = require('../utils/contactNumber');
 
 const DEFAULTS = {
@@ -140,6 +141,15 @@ const normalizePricing = (p) => ({
   priceNote: String(p?.priceNote || '').trim(),
 });
 
+// `plans` is what customers can buy. Admins also get `allPlans`, including the
+// switched-off ones, so saving the dashboard form does not delete them.
+const planFields = (req, plans) => ({
+  plans: serializePlans(plans),
+  ...(['SUPER_ADMIN', 'ORG_ADMIN'].includes(req.user?.role)
+    ? { allPlans: serializePlans(plans, { includeInactive: true }) }
+    : {}),
+});
+
 // GET /api/premium-features/config
 const getPremiumFeaturesConfig = async (req, res) => {
   try {
@@ -180,6 +190,7 @@ const getPremiumFeaturesConfig = async (req, res) => {
         instructors: mapAndSort(config?.instructors, mapInstructor),
         banners: mapAndSort(config?.banners, mapBanner),
         pricing: config?.pricing ? normalizePricing(config.pricing) : DEFAULT_PRICING,
+        ...planFields(req, config?.plans),
       },
     });
   } catch (err) {
@@ -198,6 +209,7 @@ const getPremiumFeaturesConfig = async (req, res) => {
 //   banners?: [{ imageUrl, text?, linkUrl?, position, order?, isActive? }],
 //   introVideo?: { videoUrl?, thumbnailUrl?, title? },
 //   pricing?: { heading?, description?, benefits?, offerBadgeText?, originalPrice?, discountedPrice?, priceNote? },
+//   plans?: [{ durationDays, price, originalPrice?, badge?, isActive? }], // rupees
 //   isActive? }
 const upsertPremiumFeaturesConfig = async (req, res) => {
   try {
@@ -208,7 +220,7 @@ const upsertPremiumFeaturesConfig = async (req, res) => {
     const {
       heading, subheading, ctaText, ctaWhatsappNumber, ctaWhatsappMessage, bannerImageUrl, bannerText, gridColumns,
       featuresHeading, instructorsHeading, videosHeading, testimonialsHeading,
-      features, stats, videos, testimonials, instructors, banners, introVideo, pricing, isActive,
+      features, stats, videos, testimonials, instructors, banners, introVideo, pricing, plans, isActive,
     } = req.body || {};
 
     if (!Array.isArray(features)) {
@@ -319,6 +331,13 @@ const upsertPremiumFeaturesConfig = async (req, res) => {
       toSet.pricing = normalizePricing(pricing);
     }
 
+    // Omitted = leave plans as they are, so an older dashboard cannot wipe them
+    if (plans !== undefined) {
+      const parsed = parsePlans(plans);
+      if (parsed.error) return res.status(400).json({ message: parsed.error });
+      toSet.plans = parsed.plans;
+    }
+
     const previous = await PremiumFeaturesConfig.findOne({ organizationId }).lean();
 
     const saved = await PremiumFeaturesConfig.findOneAndUpdate(
@@ -352,6 +371,7 @@ const upsertPremiumFeaturesConfig = async (req, res) => {
         instructors: mapAndSort(saved.instructors, mapInstructor),
         banners: mapAndSort(saved.banners, mapBanner),
         pricing: saved.pricing ? normalizePricing(saved.pricing) : DEFAULT_PRICING,
+        ...planFields(req, saved.plans),
         isActive: saved.isActive,
       },
     });

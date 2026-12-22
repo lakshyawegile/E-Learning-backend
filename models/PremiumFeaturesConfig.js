@@ -94,6 +94,18 @@ const pricingSchema = new Schema(
   { _id: false }
 );
 
+// A purchasable term. Prices are numbers in rupees because they are charged.
+const planSchema = new Schema(
+  {
+    durationDays: { type: Number, required: true, min: 1 },
+    price: { type: Number, required: true, min: 1 },
+    originalPrice: { type: Number, default: 0, min: 0 }, // struck-through; 0 = none
+    badge: { type: String, default: '', trim: true },    // e.g. "Most Popular"
+    isActive: { type: Boolean, default: true },
+  },
+  { _id: false }
+);
+
 const premiumFeaturesConfigSchema = new Schema(
   {
     organizationId: { type: Types.ObjectId, ref: 'Organization', required: true },
@@ -119,6 +131,7 @@ const premiumFeaturesConfigSchema = new Schema(
     instructors: { type: [instructorItemSchema], default: [] },
     banners: { type: [bannerSlotSchema], default: [] },
     pricing: { type: pricingSchema, default: () => ({}) },
+    plans: { type: [planSchema], default: [] },
     isActive: { type: Boolean, default: true },
     updatedBy: { type: Types.ObjectId, ref: 'User', default: null },
   },
