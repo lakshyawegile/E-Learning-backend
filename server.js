@@ -28,6 +28,10 @@ const startServer = async () => {
     razorpayConfig.logStartupStatus();
     startPaymentReconcileCron();
     const server = http.createServer(app);
+    // Node closes idle connections after 5s by default, which makes the app pay
+    // for a new connection on most screens. headersTimeout must stay the larger.
+    server.keepAliveTimeout = 65 * 1000;
+    server.headersTimeout = 66 * 1000;
 
     const io = new Server(server, {
       path: process.env.SOCKET_IO_PATH || '/api/socket',

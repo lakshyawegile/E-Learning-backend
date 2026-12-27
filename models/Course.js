@@ -13,5 +13,10 @@ const courseSchema = new Schema(
   { timestamps: true }
 );
 
+// Org course lists on the dashboard, newest first
+courseSchema.index({ organizationId: 1, isPublished: 1, createdAt: -1 });
+// GET /api/courses, which lists newest first with no filter
+courseSchema.index({ createdAt: -1 });
+
 module.exports = model('Course', courseSchema);
 

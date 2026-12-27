@@ -2,31 +2,25 @@ const { FounderInfo } = require('../models');
 const { deleteMediaIfOwned } = require('../utils/mediaCleanup');
 const logger = require('../utils/logger');
 
+/** The `data` object of GET /api/founder, also used by GET /api/home. */
+const findFounderData = async (organizationId) => {
+  const founder = await FounderInfo.findOne({ organizationId, isActive: true }).lean();
+  return {
+    name: founder ? founder.name : '',
+    designation: founder ? founder.designation : '',
+    imageUrl: founder ? founder.imageUrl : '',
+    message: founder ? founder.message : '',
+    videoUrl: founder ? founder.videoUrl : '',
+  };
+};
+
 // GET /api/founder (org-wise; requires JWT since org comes from token)
 const getFounderInfo = async (req, res) => {
   try {
     const organizationId = req.user?.organizationId;
     if (!organizationId) return res.status(400).json({ message: 'User organization not found' });
 
-    const founder = await FounderInfo.findOne({ organizationId, isActive: true }).lean();
-    return res.json({
-      success: true,
-      data: founder
-        ? {
-            name: founder.name,
-            designation: founder.designation,
-            imageUrl: founder.imageUrl,
-            message: founder.message,
-            videoUrl: founder.videoUrl,
-          }
-        : {
-            name: '',
-            designation: '',
-            imageUrl: '',
-            message: '',
-            videoUrl: '',
-          },
-    });
+    return res.json({ success: true, data: await findFounderData(organizationId) });
   } catch (err) {
     logger.error('getFounderInfo error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -79,5 +73,5 @@ const upsertFounderInfo = async (req, res) => {
   }
 };
 
-module.exports = { getFounderInfo, upsertFounderInfo };
+module.exports = { getFounderInfo, upsertFounderInfo, findFounderData };
 

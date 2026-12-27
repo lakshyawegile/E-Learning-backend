@@ -13,6 +13,7 @@ const DEFAULT_MODULES = {
   shortVideos: true,
   aiChat: true,
   isAppOnline: true,
+  popupDelaySeconds: 15,
 };  
 
 // GET /api/app-modules
@@ -32,6 +33,7 @@ const getAppModules = async (req, res) => {
           shortVideos: config.shortVideos ?? DEFAULT_MODULES.shortVideos,
           aiChat: config.aiChat ?? DEFAULT_MODULES.aiChat,
           isAppOnline: config.isAppOnline ?? DEFAULT_MODULES.isAppOnline,
+          popupDelaySeconds: config.popupDelaySeconds ?? DEFAULT_MODULES.popupDelaySeconds,
         }
       : { ...DEFAULT_MODULES };
 

@@ -306,9 +306,15 @@ const getEntitlements = async (req, res) => {
         .select('startDate endDate').sort({ endDate: -1 }).lean(),
     ]);
 
+    // Same rule as `active` on GET /api/subscriptions/me/status: any course
+    // subscription or platform premium that has already started. isPremium
+    // below stays platform-only, because installed apps read it that way.
+    const hasStarted = (grant) => grant.startDate <= now;
+
     return res.json({
       success: true,
       data: {
+        active: courses.some(hasStarted) || premium.some(hasStarted),
         isPremium: premium.length > 0,
         premiumUntil: premium[0]?.endDate || null,
         courses: courses.map((c) => ({

@@ -33,6 +33,7 @@ const oneOnOneRoutes = require('./oneOnOne');
 const profileQuestionRoutes = require('./profileQuestions');
 const couponRoutes = require('./coupons');
 const appOpenRoutes = require('./appOpen');
+const { getHome } = require('../controllers/homeController');
 const { logInstall } = require('../controllers/analyticsController');
 const { getSocialLinks, getContactNumber } = require('../controllers/socialLinksController');
 const { uploadSingleImage, uploadImage, uploadSingleVideo, uploadVideo, serveMediaImage } = require('../controllers/mediaController');
@@ -80,6 +81,8 @@ router.use('/quizzes', authenticate, quizRoutes);
 router.use('/sales', authenticate, salesRoutes);
 router.use('/subscriptions', authenticate, subscriptionRoutes);
 router.use('/dashboard', authenticate, dashboardRoutes);
+// Everything the Home screen needs, in one call
+router.get('/home', authenticate, getHome);
 router.use('/progress', authenticate, progressRoutes);
 router.use('/analytics', authenticate, protectedAnalyticsRoutes);
 router.use('/news', authenticate, newsRoutes);

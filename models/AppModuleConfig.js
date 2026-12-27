@@ -12,6 +12,8 @@ const appModuleConfigSchema = new Schema(
     banners: { type: Boolean, default: true },
     shortVideos:{ type: Boolean, default: true },
     isAppOnline: { type: Boolean, default: true },
+    // How long the app waits on Home before it calls GET /api/app-open
+    popupDelaySeconds: { type: Number, default: 15, min: 0 },
   },
   { timestamps: true }
 );

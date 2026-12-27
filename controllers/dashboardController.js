@@ -12,24 +12,113 @@ const requireOrg = (req, res) => {
   return organizationId;
 };
 
+/** Response of GET /api/dashboard/banners. */
+const findBanners = async (organizationId) => {
+  const banners = await CtoBanner.find({
+    organizationId,
+    isActive: true,
+    type: { $in: ['CAROUSEL', 'INLINE'] },
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+
+  return {
+    carousel: banners.filter((b) => b.type === 'CAROUSEL'),
+    inline: banners.filter((b) => b.type === 'INLINE'),
+  };
+};
+
+const findPopularCourses = async (organizationId, userId, limit) => {
+  const courseFilter = { organizationId, isPublished: true };
+  const enrolledByUser =
+    userId ? await Enrollment.find({ userId, status: 'ACTIVE' }).distinct('courseId') : [];
+  const enrolledSet = new Set(enrolledByUser.map((id) => String(id)));
+
+  const popularCourseIds = await Enrollment.aggregate([
+    { $match: { status: 'ACTIVE' } },
+    {
+      $lookup: {
+        from: 'courses',
+        localField: 'courseId',
+        foreignField: '_id',
+        as: 'course',
+      },
+    },
+    { $unwind: '$course' },
+    { $match: { 'course.organizationId': organizationId, 'course.isPublished': true } },
+    { $group: { _id: '$courseId', count: { $sum: 1 } } },
+    { $sort: { count: -1 } },
+    { $limit: limit },
+    { $project: { _id: 1 } },
+  ]).then((ids) => ids.map((x) => x._id));
+
+  const popularIdsExcludingEnrolled = popularCourseIds.filter((id) => !enrolledSet.has(String(id)));
+
+  let popularCourses;
+  if (popularIdsExcludingEnrolled.length) {
+    popularCourses = await Course.find({ _id: { $in: popularIdsExcludingEnrolled }, ...courseFilter })
+      .lean()
+      .then((courses) => {
+        const byId = new Map(courses.map((c) => [String(c._id), c]));
+        return popularIdsExcludingEnrolled.map((id) => byId.get(String(id))).filter(Boolean);
+      });
+  } else {
+    const excludeIds = enrolledByUser.length ? { _id: { $nin: enrolledByUser } } : {};
+    popularCourses = await Course.find({ ...courseFilter, ...excludeIds })
+      .sort({ createdAt: -1 })
+      .limit(limit)
+      .lean();
+  }
+
+  return popularCourses;
+};
+
+const findRecommendedCourses = async (organizationId, userId, limit) => {
+  const courseFilter = { organizationId, isPublished: true };
+  const continueCourseIds = userId ? await Progress.find({ userId }).distinct('courseId') : [];
+  const recommendedFilter = {
+    ...courseFilter,
+    ...(continueCourseIds.length && userId ? { _id: { $nin: continueCourseIds } } : {}),
+  };
+  const recommendedCourses = await Course.find(recommendedFilter)
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .lean();
+
+  return recommendedCourses;
+};
+
+const findContinueCourses = async (organizationId, userId, limit) => {
+  const courseFilter = { organizationId, isPublished: true };
+  const progressList = await Progress.find({ userId }).sort({ updatedAt: -1 }).limit(limit).lean();
+  const courseIds = progressList.map((p) => p.courseId);
+  const courses = await Course.find({ _id: { $in: courseIds }, ...courseFilter }).lean();
+  const courseMap = new Map(courses.map((c) => [String(c._id), c]));
+  const continueCourses = progressList
+    .map((p) => {
+      const course = courseMap.get(String(p.courseId));
+      if (!course) return null;
+      return {
+        ...course,
+        completionPercentage: p.completionPercentage ?? 0,
+        progressUpdatedAt: p.updatedAt,
+      };
+    })
+    .filter(Boolean);
+
+  return continueCourses;
+};
+
+const findFreeVideos = (organizationId, limit) =>
+  FreeVideo.find({ organizationId }).sort({ createdAt: -1 }).limit(limit).lean();
+
 // GET /api/dashboard/banners
 const getDashboardBanners = async (req, res) => {
   try {
     const organizationId = requireOrg(req, res);
     if (!organizationId) return;
 
-    const banners = await CtoBanner.find({
-      organizationId,
-      isActive: true,
-      type: { $in: ['CAROUSEL', 'INLINE'] },
-    })
-      .sort({ createdAt: -1 })
-      .lean();
-
-    return res.json({
-      carousel: banners.filter((b) => b.type === 'CAROUSEL'),
-      inline: banners.filter((b) => b.type === 'INLINE'),
-    });
+    return res.json(await findBanners(organizationId));
   } catch (err) {
     logger.error('getDashboardBanners error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -44,48 +133,7 @@ const getPopularCourses = async (req, res) => {
     const userId = req.user?.userId;
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 10));
 
-    const courseFilter = { organizationId, isPublished: true };
-    const enrolledByUser =
-      userId ? await Enrollment.find({ userId, status: 'ACTIVE' }).distinct('courseId') : [];
-    const enrolledSet = new Set(enrolledByUser.map((id) => String(id)));
-
-    const popularCourseIds = await Enrollment.aggregate([
-      { $match: { status: 'ACTIVE' } },
-      {
-        $lookup: {
-          from: 'courses',
-          localField: 'courseId',
-          foreignField: '_id',
-          as: 'course',
-        },
-      },
-      { $unwind: '$course' },
-      { $match: { 'course.organizationId': organizationId, 'course.isPublished': true } },
-      { $group: { _id: '$courseId', count: { $sum: 1 } } },
-      { $sort: { count: -1 } },
-      { $limit: limit },
-      { $project: { _id: 1 } },
-    ]).then((ids) => ids.map((x) => x._id));
-
-    const popularIdsExcludingEnrolled = popularCourseIds.filter((id) => !enrolledSet.has(String(id)));
-
-    let popularCourses;
-    if (popularIdsExcludingEnrolled.length) {
-      popularCourses = await Course.find({ _id: { $in: popularIdsExcludingEnrolled }, ...courseFilter })
-        .lean()
-        .then((courses) => {
-          const byId = new Map(courses.map((c) => [String(c._id), c]));
-          return popularIdsExcludingEnrolled.map((id) => byId.get(String(id))).filter(Boolean);
-        });
-    } else {
-      const excludeIds = enrolledByUser.length ? { _id: { $nin: enrolledByUser } } : {};
-      popularCourses = await Course.find({ ...courseFilter, ...excludeIds })
-        .sort({ createdAt: -1 })
-        .limit(limit)
-        .lean();
-    }
-
-    return res.json({ sectionType: 'popular', data: popularCourses });
+    return res.json({ sectionType: 'popular', data: await findPopularCourses(organizationId, userId, limit) });
   } catch (err) {
     logger.error('getPopularCourses error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -100,18 +148,7 @@ const getRecommendedCourses = async (req, res) => {
     const userId = req.user?.userId;
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 10));
 
-    const courseFilter = { organizationId, isPublished: true };
-    const continueCourseIds = userId ? await Progress.find({ userId }).distinct('courseId') : [];
-    const recommendedFilter = {
-      ...courseFilter,
-      ...(continueCourseIds.length && userId ? { _id: { $nin: continueCourseIds } } : {}),
-    };
-    const recommendedCourses = await Course.find(recommendedFilter)
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .lean();
-
-    return res.json({ sectionType: 'recommended', data: recommendedCourses });
+    return res.json({ sectionType: 'recommended', data: await findRecommendedCourses(organizationId, userId, limit) });
   } catch (err) {
     logger.error('getRecommendedCourses error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -127,24 +164,7 @@ const getContinueCourses = async (req, res) => {
     if (!userId) return res.status(401).json({ message: 'Unauthorized' });
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 20));
 
-    const courseFilter = { organizationId, isPublished: true };
-    const progressList = await Progress.find({ userId }).sort({ updatedAt: -1 }).limit(limit).lean();
-    const courseIds = progressList.map((p) => p.courseId);
-    const courses = await Course.find({ _id: { $in: courseIds }, ...courseFilter }).lean();
-    const courseMap = new Map(courses.map((c) => [String(c._id), c]));
-    const continueCourses = progressList
-      .map((p) => {
-        const course = courseMap.get(String(p.courseId));
-        if (!course) return null;
-        return {
-          ...course,
-          completionPercentage: p.completionPercentage ?? 0,
-          progressUpdatedAt: p.updatedAt,
-        };
-      })
-      .filter(Boolean);
-
-    return res.json({ data: continueCourses });
+    return res.json({ data: await findContinueCourses(organizationId, userId, limit) });
   } catch (err) {
     logger.error('getContinueCourses error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -158,12 +178,7 @@ const getDashboardFreeVideos = async (req, res) => {
     if (!organizationId) return;
     const limit = Math.max(1, Math.min(50, parseInt(req.query.limit, 10) || 10));
 
-    const freeVideos = await FreeVideo.find({ organizationId })
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .lean();
-
-    return res.json({ data: freeVideos });
+    return res.json({ data: await findFreeVideos(organizationId, limit) });
   } catch (err) {
     logger.error('getDashboardFreeVideos error:', err);
     return res.status(500).json({ message: 'Internal server error' });
@@ -441,4 +456,9 @@ module.exports = {
   getDashboardFreeVideos,
   getDashboardShorts,
   getDashboardSectionsConfig,
+  findBanners,
+  findPopularCourses,
+  findRecommendedCourses,
+  findContinueCourses,
+  findFreeVideos,
 };

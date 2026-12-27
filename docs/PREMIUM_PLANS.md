@@ -7,22 +7,62 @@ All calls use `Authorization: Bearer <jwt>`.
 
 ---
 
-## 1. Which screen to show
+## 1. The flow
 
-Check in this order, every time the Premium screen opens:
+The Premium page (photos, videos, testimonials) stays as it is. Plans are chosen
+in the **pop-up** that opens from **Upgrade Now & Start Your Journey**.
 
-| Check | If true, show |
+### On opening the Premium page
+
+| Check, in this order | If true |
 | --- | --- |
-| `GET /api/coupons/available` returns an offer | The free activation card ([COUPON_ACTIVATION.md](COUPON_ACTIVATION.md)) |
-| `GET /api/payments/entitlements` has `isPremium: true` | "Premium active till `premiumUntil`", plus an **Extend** button that opens the plans |
-| Otherwise | The plan cards, plus **Have a promo code?** |
+| `GET /api/coupons/available` returns an offer | Show the free activation sheet at once ([COUPON_ACTIVATION.md](COUPON_ACTIVATION.md)). No typing, no payment |
+| `GET /api/payments/entitlements` has `isPremium: true` | The card says "Premium active till `premiumUntil`" and the button says **Extend** |
+| Otherwise | The normal card (below) |
 
-The offer comes first so that a hand-holding customer is never asked to pay.
-A customer who is already premium and has an offer gets the days added on top.
+### The card at the bottom of the page
 
-**Have a promo code?** uses the preview/redeem flow in COUPON_ACTIVATION.md. If it
-answers `useAtCheckout: true`, it is a discount code: keep it and send it as
-`couponCode` with the order.
+| Part | What to show |
+| --- | --- |
+| Heading, description, badge, benefits | As today, from `data.pricing` |
+| Big price | **Starting at ₹499**: the lowest `price` in `data.plans` |
+| Struck-through price, "You Save", "One-Time Payment" | Remove when there are plans |
+| "Lifetime Access" | Remove, if it is written in the app |
+| Upgrade button, Chat on WhatsApp | Unchanged |
+
+### The pop-up
+
+```
+GO PREMIUM
+
+( ) 1 Month        ₹499
+( ) 3 Months     ₹1,499
+( ) 6 Months     ₹2,499
+(•) 1 Year       ₹5,000
+
+[ Coupon code              Apply ]
+
+[        Pay ₹5,000 securely       ]
+```
+
+The button text and price follow the selected plan. With many plans or a small
+phone, the list must scroll and the button must stay visible.
+
+### Coupon box
+
+On **Apply**, call `POST /api/coupons/preview` with `{ "code": "..." }`.
+
+| Response | What the pop-up does |
+| --- | --- |
+| Success (hand-holding code) | Hide the plans, show `title`, `durationLabel` and ₹0. Button says **Activate Now** and calls `POST /api/coupons/redeem` |
+| `useAtCheckout: true` (discount code) | Keep the plans. Say "Code will be applied at payment" and send it as `couponCode` with the order |
+| `ALREADY_REDEEMED` | "Already active till `validUntil`". This is not an error |
+| Any other failure | Show `message`, keep the plans. Support button as described in COUPON_ACTIVATION.md |
+
+After a successful redeem, re-read `/api/subscriptions/me/status`.
+
+For a discount code, the final price comes back as `amount` from the order call
+and is what Razorpay shows. The app must not calculate it.
 
 ---
 
@@ -32,10 +72,10 @@ answers `useAtCheckout: true`, it is a discount code: keep it and send it as
 
 ```json
 "plans": [
-  { "id": "30d",  "durationDays": 30,  "label": "1 Month",  "price": 399,  "originalPrice": 0, "badge": "", "isActive": true },
-  { "id": "90d",  "durationDays": 90,  "label": "3 Months", "price": 999,  "originalPrice": 0, "badge": "", "isActive": true },
-  { "id": "180d", "durationDays": 180, "label": "6 Months", "price": 2599, "originalPrice": 0, "badge": "", "isActive": true },
-  { "id": "365d", "durationDays": 365, "label": "1 Year",   "price": 4999, "originalPrice": 0, "badge": "", "isActive": true }
+  { "id": "30d",  "durationDays": 30,  "label": "1 Month",  "price": 499,  "originalPrice": 0, "badge": "", "isActive": true },
+  { "id": "90d",  "durationDays": 90,  "label": "3 Months", "price": 1499,  "originalPrice": 0, "badge": "", "isActive": true },
+  { "id": "180d", "durationDays": 180, "label": "6 Months", "price": 2499, "originalPrice": 0, "badge": "", "isActive": true },
+  { "id": "365d", "durationDays": 365, "label": "1 Year",   "price": 5000, "originalPrice": 0, "badge": "", "isActive": true }
 ]
 ```
 
@@ -51,7 +91,7 @@ Rules:
 - Preselect the plan that has a `badge`, otherwise the first one.
 - **Do not show "Lifetime Access"** anywhere. Every plan expires. Remove any
   hardcoded "Lifetime" or "One-Time Payment • Lifetime" text.
-- If `plans` is empty, keep the current screen (`data.pricing`).
+- If `plans` is empty, keep the current card and pop-up (`data.pricing`).
 
 ---
 
@@ -72,6 +112,7 @@ re-read `/api/payments/entitlements`. See [RAZORPAY_INTEGRATION.md](RAZORPAY_INT
 | Error `code` | What to do |
 | --- | --- |
 | `PLAN_NOT_FOUND` | The plan was removed or switched off. Reload the plans. |
+| Starts with `COUPON_` | The discount code cannot be used. Show `message` and let them pay without it. |
 
 **Always send `planId`.** An order without it is treated as an old app version and
 charged the old fixed server price.
@@ -87,10 +128,12 @@ Show `premiumUntil` from the server; do not calculate it on the phone.
 
 ## 4. Checklist
 
-- [ ] Plan cards are drawn from `data.plans`, including 1 Year
+- [ ] Card shows "Starting at" with the lowest plan price
+- [ ] Pop-up lists every plan in `data.plans`, including 1 Year
+- [ ] Pay button follows the selected plan
 - [ ] No "Lifetime" text left
 - [ ] `planId` sent with every premium order
-- [ ] Free offer checked before plans are shown
+- [ ] Free offer shown as soon as the Premium page opens
+- [ ] Coupon box handles hand-holding, discount and wrong codes
 - [ ] Premium users see their expiry date and **Extend**
-- [ ] "Have a promo code?" is on the screen
 - [ ] WhatsApp button still works when payments are disabled

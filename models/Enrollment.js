@@ -12,5 +12,10 @@ const enrollmentSchema = new Schema(
   { timestamps: true }
 );
 
+// A user's enrollments (dashboard, GET /api/courses/my)
+enrollmentSchema.index({ userId: 1, status: 1, createdAt: -1 });
+// Popular courses: active enrollments counted per course
+enrollmentSchema.index({ status: 1, courseId: 1 });
+
 module.exports = model('Enrollment', enrollmentSchema);
 
