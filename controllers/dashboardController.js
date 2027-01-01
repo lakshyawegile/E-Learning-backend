@@ -1,3 +1,4 @@
+const { Types } = require('mongoose');
 const { CtoBanner, Course, Enrollment, Progress, FreeVideo, ShortVideo, DashboardConfig } = require('../models');
 const { defaultSections, defaultAddons } = require('./dashboardConfigController');
 const { pickPopupForUser } = require('../services/popupBanner');
@@ -45,7 +46,8 @@ const findPopularCourses = async (organizationId, userId, limit) => {
       },
     },
     { $unwind: '$course' },
-    { $match: { 'course.organizationId': organizationId, 'course.isPublished': true } },
+    // aggregate() does not cast like find(), and the token carries the id as text
+    { $match: { 'course.organizationId': new Types.ObjectId(organizationId), 'course.isPublished': true } },
     { $group: { _id: '$courseId', count: { $sum: 1 } } },
     { $sort: { count: -1 } },
     { $limit: limit },
@@ -262,7 +264,8 @@ const getDashboard = async (req, res) => {
         },
       },
       { $unwind: '$course' },
-      { $match: { 'course.organizationId': organizationId, 'course.isPublished': true } },
+      // aggregate() does not cast like find(), and the token carries the id as text
+    { $match: { 'course.organizationId': new Types.ObjectId(organizationId), 'course.isPublished': true } },
       { $group: { _id: '$courseId', count: { $sum: 1 } } },
       { $sort: { count: -1 } },
       { $limit: 10 },
